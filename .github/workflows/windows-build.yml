@@ -12,7 +12,7 @@ on:
         default: "work/milestone-2-first-playable-loop"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify-and-export:
-    name: Import, smoke test and Windows export
+    name: Import, smoke test, Windows export and package
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
@@ -46,6 +46,7 @@ jobs:
           }
           $gameCommit = git -C game rev-parse HEAD
           Write-Host "Commit gioco: $gameCommit"
+          "GAME_COMMIT=$gameCommit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Download and verify Godot 4.7.2 Standard
         shell: pwsh
@@ -97,7 +98,7 @@ jobs:
           if (Test-Path $stdout) { Get-Content $stdout }
           if (Test-Path $stderr) { Get-Content $stderr }
           Write-Host "Codice uscita import Godot: $($process.ExitCode)"
-          if ($process.ExitCode -ne 0) { throw "Import Godot fallito con codice $($process.ExitCode). Log completi in RUNNER_TEMP." }
+          if ($process.ExitCode -ne 0) { throw "Import Godot fallito con codice $($process.ExitCode)." }
 
       - name: Run project smoke test
         shell: pwsh
@@ -131,4 +132,56 @@ jobs:
           if (-not (Test-Path -LiteralPath $output)) { throw "L'eseguibile Windows non è stato generato." }
           $item = Get-Item -LiteralPath $output
           Write-Host "Export verificato: $($item.FullName) ($($item.Length) byte)"
-          Write-Host "NOTA: l'artefatto non viene caricato su GitHub in questa fase per non consumare lo spazio di archiviazione dell'account."
+
+      - name: Create and verify portable ZIP package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D-package"
+          $zip = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D-Windows-x64.zip"
+          $verify = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D-zip-verify"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "IlViaggiatore3D.exe") -Destination (Join-Path $stage "IlViaggiatore3D.exe")
+          $readme = @"
+          IL VIAGGIATORE 3D — BUILD WINDOWS x86_64
+          
+          Avvio: estrarre tutto il contenuto dello ZIP in una cartella e avviare IlViaggiatore3D.exe.
+          Il pacchetto contiene un eseguibile Godot con PCK incorporato.
+          Versione motore: Godot 4.7.2 Standard.
+          Commit sorgente gioco: $env:GAME_COMMIT
+          
+          Questa build ha superato importazione headless, smoke test automatico ed esportazione Windows.
+          Questi controlli non sostituiscono ancora una prova grafica e di prestazioni sul PC HP 255 G7 di destinazione.
+          "@
+          Set-Content -LiteralPath (Join-Path $stage "LEGGIMI.txt") -Value $readme -Encoding utf8
+          if (Test-Path $zip) { Remove-Item -LiteralPath $zip -Force }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+          if (-not (Test-Path $zip)) { throw "ZIP non creato." }
+          $zipInfo = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $names = @($zipInfo.Entries | ForEach-Object { $_.FullName })
+            if ($names -notcontains "IlViaggiatore3D.exe" -or $names -notcontains "LEGGIMI.txt") {
+              throw "Il contenuto dello ZIP non corrisponde alla struttura prevista: $($names -join ', ')"
+            }
+          } finally { $zipInfo.Dispose() }
+          Expand-Archive -LiteralPath $zip -DestinationPath $verify -Force
+          $originalHash = (Get-FileHash -LiteralPath (Join-Path $stage "IlViaggiatore3D.exe") -Algorithm SHA256).Hash
+          $extractedHash = (Get-FileHash -LiteralPath (Join-Path $verify "IlViaggiatore3D.exe") -Algorithm SHA256).Hash
+          if ($originalHash -ne $extractedHash) { throw "Hash EXE differente dopo estrazione ZIP." }
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item -LiteralPath $zip).Length
+          Write-Host "ZIP verificato: $zipSize byte"
+          Write-Host "SHA256 ZIP: $zipHash"
+          Write-Host "SHA256 EXE: $($originalHash.ToLowerInvariant())"
+          "PACKAGE_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PACKAGE_TAG=windows-build-$($env:GAME_COMMIT.Substring(0,7))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Publish private draft release for owner download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release create "$env:PACKAGE_TAG" "$env:PACKAGE_ZIP" --repo "$env:GITHUB_REPOSITORY" --draft --title "Il Viaggiatore 3D — Windows $($env:GAME_COMMIT.Substring(0,7))" --notes "Build Windows x86_64. ZIP verificato con estrazione e confronto SHA-256. Sorgente: commit $env:GAME_COMMIT. Release lasciata in bozza e non pubblicata."
+          if ($LASTEXITCODE -ne 0) { throw "Creazione release draft o caricamento ZIP fallito." }
+          Write-Host "Release draft creata: https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$env:PACKAGE_TAG"
