@@ -1,0 +1,111 @@
+name: Windows Godot 4.7.2 verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch, tag or commit in the private game repository"
+        required: true
+        default: "work/milestone-2-first-playable-loop"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-export:
+    name: Import, smoke test and Windows export
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout build harness
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout private game repository
+        uses: actions/checkout@v4
+        with:
+          repository: pyddu/il-viaggiatore-3d-copilot
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.PRIVATE_REPO_READ_TOKEN }}
+          path: game
+          persist-credentials: false
+
+      - name: Validate private repository checkout
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "game/project.godot")) {
+            throw "Il repository privato non contiene game/project.godot."
+          }
+          Write-Host "Commit gioco: (git -C game rev-parse HEAD)"
+
+      - name: Download and verify Godot 4.7.2 Standard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Join-Path $env:RUNNER_TEMP "godot-4.7.2-win64.zip"
+          $url = "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953"
+          if ($actual -ne $expected) { throw "Hash Godot editor non valido: $actual" }
+          $dest = Join-Path $env:RUNNER_TEMP "godot"
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          $exe = Get-ChildItem -LiteralPath $dest -Filter "Godot_v4.7.2-stable_win64.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "Eseguibile Godot 4.7.2 non trovato dopo l'estrazione." }
+          "GODOT_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Download and install verified Windows export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tpz = Join-Path $env:RUNNER_TEMP "godot-4.7.2-templates.tpz"
+          $zip = Join-Path $env:RUNNER_TEMP "godot-4.7.2-templates.zip"
+          $url = "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz"
+          Invoke-WebRequest -Uri $url -OutFile $tpz
+          $actual = (Get-FileHash -LiteralPath $tpz -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011"
+          if ($actual -ne $expected) { throw "Hash export templates non valido: $actual" }
+          Copy-Item -LiteralPath $tpz -Destination $zip
+          $unpack = Join-Path $env:RUNNER_TEMP "templates-unpacked"
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
+          $templateSource = Join-Path $unpack "templates"
+          if (-not (Test-Path $templateSource)) { throw "Cartella templates non trovata nel pacchetto ufficiale." }
+          $templateDest = Join-Path $env:APPDATA "Godot\export_templates\4.7.2.stable"
+          New-Item -ItemType Directory -Force -Path $templateDest | Out-Null
+          Copy-Item -Path (Join-Path $templateSource "*") -Destination $templateDest -Recurse -Force
+          if (-not (Get-ChildItem -LiteralPath $templateDest -File -Recurse | Select-Object -First 1)) {
+            throw "Installazione dei template di esportazione vuota."
+          }
+
+      - name: Import project in headless mode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & $env:GODOT_EXE --headless --editor --path "$PWD/game" --quit
+          if ($LASTEXITCODE -ne 0) { throw "Import Godot fallito con codice $LASTEXITCODE." }
+
+      - name: Run project smoke test
+        shell: pwsh
+        env:
+          VIAGGIATORE_SKIP_SAVE: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          & $env:GODOT_EXE --headless --path "$PWD/game" --script "res://tests/smoke_test.gd"
+          if ($LASTEXITCODE -ne 0) { throw "Smoke test fallito con codice $LASTEXITCODE." }
+
+      - name: Export Windows x86_64 executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $output = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D.exe"
+          & $env:GODOT_EXE --headless --path "$PWD/game" --export-release "Windows Desktop" "$output"
+          if ($LASTEXITCODE -ne 0) { throw "Export Windows fallito con codice $LASTEXITCODE." }
+          if (-not (Test-Path -LiteralPath $output)) { throw "L'eseguibile Windows non è stato generato." }
+          $item = Get-Item -LiteralPath $output
+          Write-Host "Export verificato: $($item.FullName) ($($item.Length) byte)"
+          Write-Host "NOTA: l'artefatto non viene caricato su GitHub in questa fase per non consumare lo spazio di archiviazione dell'account."
