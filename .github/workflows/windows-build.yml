@@ -1,4 +1,4 @@
-name: Windows Godot 4.7.2 verification and packaging — grass and controls
+name: Windows Godot 4.7.2 verification and packaging — traveller visual rework
 
 on:
   push:
