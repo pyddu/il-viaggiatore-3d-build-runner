@@ -41,7 +41,8 @@ jobs:
           if (-not (Test-Path "game/project.godot")) {
             throw "Il repository privato non contiene game/project.godot."
           }
-          Write-Host "Commit gioco: (git -C game rev-parse HEAD)"
+          $gameCommit = git -C game rev-parse HEAD
+          Write-Host "Commit gioco: $gameCommit"
 
       - name: Download and verify Godot 4.7.2 Standard
         shell: pwsh
