@@ -1,6 +1,9 @@
 name: Windows Godot 4.7.2 verification
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       source_ref:
@@ -30,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: pyddu/il-viaggiatore-3d-copilot
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || 'work/milestone-2-first-playable-loop' }}
           token: ${{ secrets.PRIVATE_REPO_READ_TOKEN }}
           path: game
           persist-credentials: false
@@ -118,7 +121,8 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D.exe"
           $stdout = Join-Path $env:RUNNER_TEMP "godot-export.stdout.log"
           $stderr = Join-Path $env:RUNNER_TEMP "godot-export.stderr.log"
-          $arguments = @("--headless", "--path", "$PWD/game", "--export-release", "Windows Desktop", "$output", "--verbose")
+          $gamePath = Join-Path $PWD "game"
+          $arguments = '--headless --path "' + $gamePath + '" --export-release "Windows Desktop" "' + $output + '" --verbose'
           $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           if (Test-Path $stdout) { Get-Content $stdout }
           if (Test-Path $stderr) { Get-Content $stderr }
