@@ -1,4 +1,4 @@
-name: Windows Godot 4.7.2 verification
+name: Windows Godot 4.7.2 verification and packaging
 
 on:
   push:
