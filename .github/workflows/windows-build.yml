@@ -1,4 +1,4 @@
-name: Windows Godot 4.7.2 verification and packaging
+name: Windows Godot 4.7.2 verification and packaging — grass and controls
 
 on:
   push:
