@@ -87,8 +87,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & $env:GODOT_EXE --headless --editor --path "$PWD/game" --quit
-          if ($LASTEXITCODE -ne 0) { throw "Import Godot fallito con codice $LASTEXITCODE." }
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-import.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-import.stderr.log"
+          $arguments = @("--headless", "--editor", "--path", "$PWD/game", "--quit", "--verbose")
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (Test-Path $stdout) { Get-Content $stdout }
+          if (Test-Path $stderr) { Get-Content $stderr }
+          Write-Host "Codice uscita import Godot: $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) { throw "Import Godot fallito con codice $($process.ExitCode). Log completi in RUNNER_TEMP." }
 
       - name: Run project smoke test
         shell: pwsh
@@ -96,16 +102,28 @@ jobs:
           VIAGGIATORE_SKIP_SAVE: "1"
         run: |
           $ErrorActionPreference = "Stop"
-          & $env:GODOT_EXE --headless --path "$PWD/game" --script "res://tests/smoke_test.gd"
-          if ($LASTEXITCODE -ne 0) { throw "Smoke test fallito con codice $LASTEXITCODE." }
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-smoke.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-smoke.stderr.log"
+          $arguments = @("--headless", "--path", "$PWD/game", "--script", "res://tests/smoke_test.gd", "--verbose")
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (Test-Path $stdout) { Get-Content $stdout }
+          if (Test-Path $stderr) { Get-Content $stderr }
+          Write-Host "Codice uscita smoke test: $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) { throw "Smoke test fallito con codice $($process.ExitCode)." }
 
       - name: Export Windows x86_64 executable
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $output = Join-Path $env:RUNNER_TEMP "IlViaggiatore3D.exe"
-          & $env:GODOT_EXE --headless --path "$PWD/game" --export-release "Windows Desktop" "$output"
-          if ($LASTEXITCODE -ne 0) { throw "Export Windows fallito con codice $LASTEXITCODE." }
+          $stdout = Join-Path $env:RUNNER_TEMP "godot-export.stdout.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "godot-export.stderr.log"
+          $arguments = @("--headless", "--path", "$PWD/game", "--export-release", "Windows Desktop", "$output", "--verbose")
+          $process = Start-Process -FilePath $env:GODOT_EXE -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          if (Test-Path $stdout) { Get-Content $stdout }
+          if (Test-Path $stderr) { Get-Content $stderr }
+          Write-Host "Codice uscita export Godot: $($process.ExitCode)"
+          if ($process.ExitCode -ne 0) { throw "Export Windows fallito con codice $($process.ExitCode)." }
           if (-not (Test-Path -LiteralPath $output)) { throw "L'eseguibile Windows non è stato generato." }
           $item = Get-Item -LiteralPath $output
           Write-Host "Export verificato: $($item.FullName) ($($item.Length) byte)"
